@@ -9,19 +9,28 @@ const wss = new WebSocketServer({ server });
 
 // ---- Ayarlar ----
 const W = 800, H = 600;
-const SPEED = 4;            // oyuncu hızı (piksel/tik)
-const PLAYER_R = 16;        // oyuncu yarıçapı
-const BULLET_R = 8;         // yağ tanesi yarıçapı
+const TPS = 30;                    // saniyede 30 tik
+const SPEED = 4;                   // oyuncu hızı (piksel/tik)
+const BOOST = 1.6;                 // hız rozeti çarpanı
+const PLAYER_R = 16;               // oyuncu yarıçapı
+const BULLET_R = 8;                // yağ tanesi yarıçapı
+const PU_R = 16;                   // rozet yarıçapı
 const START_LIVES = 2;
-const INVULN_TICKS = 45;    // vurulunca 1,5 sn dokunulmazlık
-const OVER_TICKS = 150;     // tur bitince 5 sn bekle
-const TPS = 30;             // saniyede 30 tik
-const JOIN_WINDOW = 300;    // tur başladıktan sonra 10 sn içinde katılınabilir
+const MAX_LIVES = 3;
+const SKIN_COUNT = 6;              // karakter sayısı
+const INVULN_TICKS = 45;           // vurulunca 1,5 sn dokunulmazlık
+const OVER_TICKS = 150;            // tur bitince 5 sn bekle
+const JOIN_WINDOW = 300;           // tur başladıktan sonra 10 sn içinde katılınabilir
+const POWERUP_EVERY = 20 * TPS;    // 20 saniyede bir rozet çıkar
+const POWERUP_TTL = 15 * TPS;      // rozet 15 sn içinde alınmazsa kaybolur
+const EFFECT_TICKS = 10 * TPS;     // kalkan / hız etkisi 10 sn sürer
+const POWERUP_TYPES = ['shield', 'speed', 'heart'];
 
 // ---- Oyun durumu ----
 let nextId = 1;
 const players = {};         // id -> oyuncu
 let bullets = [];           // yağ taneleri
+let powerup = null;         // ekrandaki rozet (aynı anda en fazla 1)
 let boss = { x: W / 2, y: 50 };
 let phase = 'playing';      // 'playing' | 'over'
 let winnerId = null;
@@ -40,12 +49,13 @@ function startRound() {
   tick = 0;
   pattern = 0;
   bullets = [];
+  powerup = null;
   boss = { x: W / 2, y: 50 };
   for (const p of list()) {
     p.inRound = true;
     p.alive = true;
     p.lives = START_LIVES;
-    p.inv = 0;
+    p.inv = 0; p.shield = 0; p.boost = 0;
     p.x = rnd(60, W - 60);
     p.y = rnd(250, H - 60);
     p.dx = 0; p.dy = 0;
@@ -74,24 +84,34 @@ function fire() {
   pattern = (pattern + 1) % 3;
 }
 
-wss.on('connection', (ws) => {
-  const id = nextId++;
-  players[id] = { id, x: W / 2, y: H / 2, dx: 0, dy: 0, lives: START_LIVES,
-                  alive: false, inRound: false, inv: 0 };
+// Oyuncu karakterini seçip oyuna katılır (ya da karakterini değiştirir)
+function join(id, skin) {
+  skin = Number.isInteger(skin) && skin >= 0 && skin < SKIN_COUNT ? skin : 0;
+  if (players[id]) { players[id].skin = skin; return; }
+
+  players[id] = { id, skin, x: W / 2, y: H / 2, dx: 0, dy: 0, lives: START_LIVES,
+                  alive: false, inRound: false, inv: 0, shield: 0, boost: 0 };
   const others = inRoundPlayers().filter((p) => p.id !== id).length;
   if (others === 0) {
-    startRound();                       // oda boşsa hemen yeni tur
+    startRound();                         // oda boşsa hemen yeni tur
   } else if (phase === 'playing' && tick < JOIN_WINDOW) {
-    const p = players[id];              // turun ilk 10 saniyesinde katılanlar oyuna girer
+    const p = players[id];                // turun ilk 10 saniyesinde katılanlar oyuna girer
     p.inRound = true; p.alive = true;
     p.x = rnd(60, W - 60); p.y = rnd(250, H - 60);
-  }                                     // geç gelenler sıradaki turu bekler
+  }                                       // geç gelenler sıradaki turu bekler
+}
+
+wss.on('connection', (ws) => {
+  const id = nextId++;
   ws.send(JSON.stringify({ type: 'welcome', id, w: W, h: H }));
 
   ws.on('message', (data) => {
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
-    if (msg.type === 'input') {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'join') {
+      join(id, msg.skin);
+    } else if (msg.type === 'input' && players[id]) {
       players[id].dx = Math.max(-1, Math.min(1, Number(msg.dx) || 0));
       players[id].dy = Math.max(-1, Math.min(1, Number(msg.dy) || 0));
     }
@@ -100,15 +120,46 @@ wss.on('connection', (ws) => {
   ws.on('close', () => delete players[id]);
 });
 
+function applyPowerup(p, type) {
+  if (type === 'shield') p.shield = EFFECT_TICKS;
+  else if (type === 'speed') p.boost = EFFECT_TICKS;
+  else if (type === 'heart') p.lives = Math.min(MAX_LIVES, p.lives + 1);
+}
+
 function update() {
   if (phase === 'playing') {
     tick++;
 
     // Oyuncular
     for (const p of alivePlayers()) {
-      p.x = Math.max(PLAYER_R, Math.min(W - PLAYER_R, p.x + p.dx * SPEED));
-      p.y = Math.max(PLAYER_R, Math.min(H - PLAYER_R, p.y + p.dy * SPEED));
+      const sp = SPEED * (p.boost > 0 ? BOOST : 1);
+      p.x = Math.max(PLAYER_R, Math.min(W - PLAYER_R, p.x + p.dx * sp));
+      p.y = Math.max(PLAYER_R, Math.min(H - PLAYER_R, p.y + p.dy * sp));
       if (p.inv > 0) p.inv--;
+      if (p.shield > 0) p.shield--;
+      if (p.boost > 0) p.boost--;
+    }
+
+    // Rozet: 20 saniyede bir yeni rozet çıkar
+    if (tick % POWERUP_EVERY === 0) {
+      powerup = {
+        type: POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)],
+        x: rnd(60, W - 60), y: rnd(160, H - 60), ttl: POWERUP_TTL
+      };
+    }
+    if (powerup) {
+      powerup.ttl--;
+      if (powerup.ttl <= 0) {
+        powerup = null;
+      } else {
+        for (const p of alivePlayers()) {
+          if (Math.hypot(p.x - powerup.x, p.y - powerup.y) < PLAYER_R + PU_R) {
+            applyPowerup(p, powerup.type);
+            powerup = null;
+            break;
+          }
+        }
+      }
     }
 
     // Tereyağı sağa sola gider, zamanla daha sık atar
@@ -123,11 +174,11 @@ function update() {
       if (b.x < -30 || b.x > W + 30 || b.y < -30 || b.y > H + 30) continue;
       let hit = false;
       for (const p of alivePlayers()) {
-        if (p.inv > 0) continue;
+        if (p.inv > 0 || p.shield > 0) continue;   // dokunulmaz ya da kalkanlı: yağ içinden geçer
         if (Math.hypot(p.x - b.x, p.y - b.y) < PLAYER_R + BULLET_R) {
           p.lives--;
           p.inv = INVULN_TICKS;
-          if (p.lives <= 0) p.alive = false;   // patladı
+          if (p.lives <= 0) p.alive = false;       // patladı
           hit = true;
           break;
         }
@@ -143,6 +194,7 @@ function update() {
       phase = 'over';
       overTimer = OVER_TICKS;
       winnerId = round >= 2 && alive.length === 1 ? alive[0].id : null;
+      powerup = null;
     }
   } else {
     overTimer--;
@@ -157,9 +209,12 @@ function update() {
     total: inRoundPlayers().length,
     boss: { x: Math.round(boss.x), y: boss.y },
     bullets: bullets.map((b) => [Math.round(b.x), Math.round(b.y)]),
+    powerup: powerup && { type: powerup.type, x: Math.round(powerup.x), y: Math.round(powerup.y),
+                          ttl: Math.ceil(powerup.ttl / TPS) },
     players: list().map((p) => ({
-      id: p.id, x: Math.round(p.x), y: Math.round(p.y),
-      lives: p.lives, alive: p.alive, inRound: p.inRound, hurt: p.inv > 0
+      id: p.id, skin: p.skin, x: Math.round(p.x), y: Math.round(p.y),
+      lives: p.lives, alive: p.alive, inRound: p.inRound, hurt: p.inv > 0,
+      shield: Math.ceil(p.shield / TPS), boost: Math.ceil(p.boost / TPS)
     }))
   });
   wss.clients.forEach((c) => c.readyState === 1 && c.send(state));
