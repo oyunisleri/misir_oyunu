@@ -31,6 +31,18 @@
   #grid button.sel { background:#ffd23f; border-color:#5a2a12; }
   #grid canvas { display:block; margin:0 auto 4px; width:76px; height:76px; }
   #pick .hint { margin:12px 0 0; font-size:13px; line-height:1.4; }
+  #pick .box { max-height:96vh; overflow:auto; }
+  #grid .pw { display:block; font-size:11px; font-weight:normal; color:#8b4a20; margin-top:3px; line-height:1.25; }
+  #power {
+    position:fixed; right:8px; bottom:8px; z-index:5; display:none; background:#ffd23f; color:#5a2a12;
+    border:3px solid #8b2f1f; border-radius:12px; padding:12px 18px; font-weight:bold;
+    font-size:16px; cursor:pointer; font-family:inherit; touch-action:manipulation; user-select:none;
+  }
+  #power.off { opacity:0.45; }
+  @media (max-width:480px) {
+    #grid { grid-template-columns:repeat(2, 1fr); }
+    #grid canvas { width:62px; height:62px; }
+  }
   #chg {
     position:fixed; left:8px; bottom:8px; z-index:5; background:#fff1c9; color:#5a2a12;
     border:3px solid #8b2f1f; border-radius:10px; padding:6px 12px; font-weight:bold;
@@ -45,11 +57,13 @@
   <div class="box">
     <h1>Karakterini seç</h1>
     <div id="grid"></div>
-    <p class="hint">Ok tuşları / WASD ile ya da ekrana dokunup sürükleyerek hareket et.<br>
-      Yağ tanelerinden kaç, rozetleri topla!</p>
+    <p class="hint">Hareket: ok tuşları / WASD ya da ekrana dokunup sürükle.<br>
+      Özel güç: <b>Boşluk</b> (ya da E) tuşu / sağ alttaki düğme. Tur başına 3 hak!<br>
+      Yağ tanelerinden kaç, rozetleri topla.</p>
   </div>
 </div>
 <button id="chg">Karakter</button>
+<button id="power">Güç</button>
 
 <script>
 const canvas = document.getElementById('c');
@@ -59,12 +73,12 @@ const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
 
 // ---- Karakterler ----
 const SKINS = [
-  { name: 'Klasik',   body: '#f4b73c', mark: 0 },
-  { name: 'Patlamış', body: '#fff3d6', mark: 1 },
-  { name: 'Karamelli',body: '#b5651d', mark: 2 },
-  { name: 'Tuzlu',    body: '#cfe3f0', mark: 3 },
-  { name: 'Acılı',    body: '#e0452f', mark: 4 },
-  { name: 'Çikolata', body: '#6b3a1e', mark: 5 }
+  { name: 'Klasik',    body: '#f4b73c', mark: 0, power: 'Hız Patlaması', desc: '5 sn 2 kat hız',            color: '#ff8a2a' },
+  { name: 'Patlamış',  body: '#fff3d6', mark: 1, power: 'Kalkan',        desc: '5 sn dokunulmazlık',        color: '#4aa3ff' },
+  { name: 'Karamelli', body: '#b5651d', mark: 2, power: 'Yağ Yiyici',    desc: 'Yağları yer, can toplar',   color: '#ff6fa5' },
+  { name: 'Tuzlu',     body: '#cfe3f0', mark: 3, power: 'Fırlatıcı',     desc: 'Yağları rakibe fırlatır',   color: '#ffffff' },
+  { name: 'Acılı',     body: '#e0452f', mark: 4, power: 'Işınlanma',     desc: 'İleri doğru sıçrar',        color: '#b57bff' },
+  { name: 'Çikolata',  body: '#6b3a1e', mark: 5, power: 'Yavaş Çekim',   desc: 'Yağlar 4 sn yavaşlar',      color: '#c98a5a' }
 ];
 
 function drawSkin(c, x, y, r, i) {
@@ -148,6 +162,10 @@ SKINS.forEach((s, i) => {
   drawSkin(cv.getContext("2d"), 76, 98, 46, i);
   b.appendChild(cv);
   b.appendChild(document.createTextNode(s.name));
+  const pw = document.createElement('span');
+  pw.className = 'pw';
+  pw.textContent = s.power + ': ' + s.desc;
+  b.appendChild(pw);
   b.onclick = () => chooseSkin(i);
   gridEl.appendChild(b);
 });
@@ -162,11 +180,13 @@ function chooseSkin(i) {
   try { localStorage.setItem('skin', String(i)); } catch (e) {}
   sendJoin();
   closePick();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
 }
 function sendJoin() {
   if (ws && ws.readyState === 1 && mySkin !== null) ws.send(JSON.stringify({ type: 'join', skin: mySkin }));
 }
-chgBtn.onclick = openPick;
+const powerBtn = document.getElementById('power');
+chgBtn.onclick = () => { chgBtn.blur(); openPick(); };
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && mySkin !== null) closePick(); });
 openPick();
 
@@ -188,6 +208,20 @@ function connect() {
     if (msg.type === 'state') state = msg;
   };
 }
+
+// ---- Özel güç ----
+function sendAbility() {
+  if (pickOpen) return;
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'ability' }));
+}
+addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.key === 'e' || e.key === 'E') {
+    if (e.code === 'Space') e.preventDefault();
+    if (!e.repeat) sendAbility();
+  }
+});
+addEventListener('keyup', (e) => { if (e.code === 'Space') e.preventDefault(); });
+powerBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); sendAbility(); });
 
 // ---- Klavye ----
 addEventListener('keydown', (e) => { keys[e.key] = true; sendInput(); });
@@ -265,17 +299,17 @@ function drawBoss(b) {
   ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(b.x, b.y + 8, 8, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
 }
 
-function drawBullet(x, y) {
+function drawBullet(x, y, own) {
   ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffd54a'; ctx.fill();
-  ctx.strokeStyle = '#b8860b'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = own ? '#ffb347' : '#ffd54a'; ctx.fill();
+  ctx.strokeStyle = own ? '#c0392b' : '#b8860b'; ctx.lineWidth = own ? 3 : 2; ctx.stroke();
   ctx.beginPath(); ctx.arc(x - 2.5, y - 2.5, 2.5, 0, Math.PI * 2);
   ctx.fillStyle = '#fff6c9'; ctx.fill();
 }
 
 function drawPowerup(pu) {
   const t = Date.now();
-  if (pu.ttl <= 4 && Math.floor(t / 150) % 2 === 0) return;       // kaybolmak üzereyken yanıp söner
+  if (pu.ttl <= 3 && Math.floor(t / 150) % 2 === 0) return;       // kaybolmak üzereyken yanıp söner
   const pulse = 1 + 0.1 * Math.sin(t / 150);
   const col = { shield: '#4aa3ff', speed: '#7ddc3a', heart: '#ff5a6a' }[pu.type];
   ctx.fillStyle = 'rgba(90,42,18,0.2)';
@@ -308,6 +342,24 @@ function drawPlayer(p, mine) {
     ctx.fillStyle = 'rgba(255,230,80,0.45)';
     ctx.beginPath(); ctx.arc(p.x, p.y, 26, 0, Math.PI * 2); ctx.fill();
   }
+  // Yağ Yiyici: yeme alanı
+  if (p.eat > 0) {
+    ctx.save();
+    ctx.beginPath(); ctx.arc(p.x, p.y, 90, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,111,165,0.12)'; ctx.fill();
+    ctx.setLineDash([8, 8]); ctx.lineDashOffset = Date.now() / 40;
+    ctx.strokeStyle = '#ff6fa5'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.restore();
+  }
+  // Hız Patlaması: turuncu çift halka
+  if (p.dash > 0) {
+    ctx.save();
+    ctx.setLineDash([4, 5]); ctx.lineDashOffset = -Date.now() / 25;
+    ctx.strokeStyle = '#ff8a2a'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 21, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(p.x, p.y, 29, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
   // Hız rozeti: yeşil dönen halka
   if (p.boost > 0) {
     ctx.save();
@@ -322,6 +374,15 @@ function drawPlayer(p, mine) {
     ctx.beginPath(); ctx.arc(p.x, p.y, 27, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(120,190,255,0.14)'; ctx.fill();
     ctx.strokeStyle = '#2f8bf0'; ctx.lineWidth = 3; ctx.stroke();
+  }
+  // Güç kullanılınca genişleyen halka
+  if (p.pulse > 0) {
+    const sk = SKINS[p.skin] || SKINS[0];
+    ctx.save();
+    ctx.globalAlpha = p.pulse / 10;
+    ctx.strokeStyle = sk.color === '#ffffff' ? '#e0452f' : sk.color; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 20 + (10 - p.pulse) * 8, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
   }
   if (mine) {
     ctx.fillStyle = '#ffd23f'; ctx.strokeStyle = '#5a2a12'; ctx.lineWidth = 2;
@@ -347,7 +408,7 @@ function draw() {
 
   drawBoss(state.boss);
   if (state.powerup) drawPowerup(state.powerup);
-  for (const b of state.bullets) drawBullet(b[0], b[1]);
+  for (const b of state.bullets) drawBullet(b[0], b[1], b[2]);
   for (const p of state.players) {
     if (p.inRound && p.alive) drawPlayer(p, p.id === myId);
   }
@@ -359,7 +420,26 @@ function draw() {
     ctx.font = 'bold 16px sans-serif';
     let y = 62;
     if (me.shield > 0) { ctx.fillStyle = '#1d6fd1'; ctx.fillText('Kalkan: ' + me.shield + ' sn', 14, y); y += 22; }
-    if (me.boost > 0)  { ctx.fillStyle = '#3a8f12'; ctx.fillText('Hız: ' + me.boost + ' sn', 14, y); }
+    if (me.boost > 0)  { ctx.fillStyle = '#3a8f12'; ctx.fillText('Hız: ' + me.boost + ' sn', 14, y); y += 22; }
+    if (me.dash > 0)   { ctx.fillStyle = '#d96a10'; ctx.fillText('Çifte hız: ' + me.dash + ' sn', 14, y); y += 22; }
+    if (me.eat > 0)    { ctx.fillStyle = '#c23a76'; ctx.fillText('Yağ yeme: ' + me.eat + ' sn', 14, y); }
+  }
+  // Özel güç düğmesi (sağ altta)
+  if (me && me.inRound) {
+    const sk = SKINS[me.skin] || SKINS[0];
+    const label = sk.power + ' · ' + me.uses;
+    powerBtn.style.display = 'block';
+    if (powerBtn.textContent !== label) powerBtn.textContent = label;
+    powerBtn.classList.toggle('off', me.uses <= 0 || !me.alive || state.phase !== 'playing');
+  } else {
+    powerBtn.style.display = 'none';
+  }
+  // Yavaş çekim
+  if (state.slow > 0) {
+    ctx.fillStyle = 'rgba(107,58,30,0.12)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#6b3a1e'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('Yavaş çekim: ' + state.slow + ' sn', W / 2, H - 18);
+    ctx.textAlign = 'left';
   }
   ctx.fillStyle = '#5a2a12'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'right';
   ctx.fillText('Hayatta: ' + state.alive + '/' + state.total, W - 14, 30);
