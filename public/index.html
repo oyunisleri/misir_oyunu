@@ -5,42 +5,180 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Mısır Oyunu</title>
 <style>
-  html, body { margin:0; height:100%; overflow:hidden; background:#2b1d14; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#2b1d14; font-family:sans-serif; }
   body { display:flex; justify-content:center; align-items:center; }
-  canvas {
+  canvas#c {
     background:#e8b86b; border:6px solid #8b2f1f; border-radius:12px;
     max-width:100vw; max-height:100vh; box-sizing:border-box;
     touch-action:none; user-select:none; -webkit-user-select:none;
+  }
+  #pick {
+    position:fixed; inset:0; z-index:10; display:flex; justify-content:center; align-items:center;
+    background:rgba(43,29,20,0.93);
+  }
+  #pick.hidden { display:none; }
+  #pick .box {
+    background:#e8b86b; border:6px solid #8b2f1f; border-radius:16px; padding:18px 16px;
+    max-width:94vw; box-sizing:border-box; text-align:center; color:#5a2a12;
+  }
+  #pick h1 { margin:0 0 12px; font-size:26px; color:#8b2f1f; }
+  #grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
+  #grid button {
+    background:#fff1c9; border:3px solid #8b2f1f; border-radius:12px; padding:6px 4px 8px;
+    cursor:pointer; color:#5a2a12; font-weight:bold; font-size:14px; font-family:inherit;
+  }
+  #grid button:hover { background:#ffe39a; }
+  #grid button.sel { background:#ffd23f; border-color:#5a2a12; }
+  #grid canvas { display:block; margin:0 auto 4px; width:76px; height:76px; }
+  #pick .hint { margin:12px 0 0; font-size:13px; line-height:1.4; }
+  #chg {
+    position:fixed; left:8px; bottom:8px; z-index:5; background:#fff1c9; color:#5a2a12;
+    border:3px solid #8b2f1f; border-radius:10px; padding:6px 12px; font-weight:bold;
+    font-size:14px; cursor:pointer; font-family:inherit;
   }
 </style>
 </head>
 <body>
 <canvas id="c" width="800" height="600"></canvas>
+
+<div id="pick">
+  <div class="box">
+    <h1>Karakterini seç</h1>
+    <div id="grid"></div>
+    <p class="hint">Ok tuşları / WASD ile ya da ekrana dokunup sürükleyerek hareket et.<br>
+      Yağ tanelerinden kaç, rozetleri topla!</p>
+  </div>
+</div>
+<button id="chg">Karakter</button>
+
 <script>
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 const W = 800, H = 600;
 const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
 
+// ---- Karakterler ----
+const SKINS = [
+  { name: 'Klasik',   body: '#f4b73c', mark: 0 },
+  { name: 'Patlamış', body: '#fff3d6', mark: 1 },
+  { name: 'Karamelli',body: '#b5651d', mark: 2 },
+  { name: 'Tuzlu',    body: '#cfe3f0', mark: 3 },
+  { name: 'Acılı',    body: '#e0452f', mark: 4 },
+  { name: 'Çikolata', body: '#6b3a1e', mark: 5 }
+];
+
+function drawSkin(c, x, y, r, i) {
+  const s = SKINS[i] || SKINS[0];
+  const k = r / 16;
+  c.lineJoin = 'round';
+  // Vücudun arkasında kalan süsler
+  if (s.mark === 1) {
+    c.fillStyle = s.body; c.strokeStyle = '#5a2a12'; c.lineWidth = 3 * k;
+    for (const dx of [-9, 0, 9]) {
+      c.beginPath(); c.arc(x + dx * k, y - 12 * k, 8 * k, 0, Math.PI * 2); c.fill(); c.stroke();
+    }
+  }
+  if (s.mark === 4) {
+    c.fillStyle = '#ff9d2e'; c.strokeStyle = '#5a2a12'; c.lineWidth = 2.5 * k;
+    c.beginPath();
+    c.moveTo(x - 8 * k, y - 10 * k); c.lineTo(x - 3 * k, y - 26 * k); c.lineTo(x + 1 * k, y - 16 * k);
+    c.lineTo(x + 5 * k, y - 28 * k); c.lineTo(x + 8 * k, y - 10 * k);
+    c.closePath(); c.fill(); c.stroke();
+  }
+  // Vücut
+  c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
+  c.fillStyle = s.body; c.fill();
+  c.strokeStyle = '#5a2a12'; c.lineWidth = 3 * k; c.stroke();
+  // Vücut üstündeki süsler
+  if (s.mark === 2) {
+    c.strokeStyle = '#f6d58a'; c.lineWidth = 3 * k; c.lineCap = 'round';
+    c.beginPath(); c.arc(x, y - 3 * k, 10 * k, 1.1 * Math.PI, 1.9 * Math.PI); c.stroke();
+  }
+  if (s.mark === 3) {
+    c.fillStyle = '#fff';
+    for (const [dx, dy] of [[-7, -8], [8, -6], [-9, 4], [3, 9], [9, 6]]) {
+      c.beginPath(); c.arc(x + dx * k, y + dy * k, 1.8 * k, 0, Math.PI * 2); c.fill();
+    }
+  }
+  if (s.mark === 5) {
+    c.lineWidth = 2.2 * k; c.lineCap = 'round';
+    for (const [dx, dy, a, col] of [[-8, -9, 0.6, '#ff8fb1'], [8, -6, -0.5, '#ffffff'], [-9, 6, -0.2, '#8fd3ff'], [4, 10, 0.3, '#ffe27a']]) {
+      c.strokeStyle = col; c.beginPath();
+      c.moveTo(x + dx * k - Math.cos(a) * 3 * k, y + dy * k - Math.sin(a) * 3 * k);
+      c.lineTo(x + dx * k + Math.cos(a) * 3 * k, y + dy * k + Math.sin(a) * 3 * k); c.stroke();
+    }
+  }
+  // Gözler
+  c.fillStyle = s.mark === 5 ? '#ffffff' : '#3a1a08';
+  c.beginPath(); c.arc(x - 5 * k, y - 1 * k, 2.4 * k, 0, Math.PI * 2); c.fill();
+  c.beginPath(); c.arc(x + 5 * k, y - 1 * k, 2.4 * k, 0, Math.PI * 2); c.fill();
+  if (s.mark === 4) { // kızgın kaşlar
+    c.strokeStyle = '#3a1a08'; c.lineWidth = 2 * k; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(x - 9 * k, y - 8 * k); c.lineTo(x - 2 * k, y - 4 * k); c.stroke();
+    c.beginPath(); c.moveTo(x + 9 * k, y - 8 * k); c.lineTo(x + 2 * k, y - 4 * k); c.stroke();
+  }
+  c.lineCap = 'butt';
+}
+
+// ---- Durum ----
 let ws = null;
 let status = 'Sunucuya bağlanılıyor...';
 let myId = null;
-let state = { phase: 'playing', players: [], bullets: [], boss: { x: 400, y: 50 }, alive: 0, total: 0, overIn: 0, winnerId: null };
+let mySkin = null;        // seçilen karakter (seçilene kadar null)
+let pickOpen = true;
+let state = { phase: 'playing', players: [], bullets: [], boss: { x: 400, y: 50 }, powerup: null,
+              alive: 0, total: 0, overIn: 0, winnerId: null };
 
 const keys = {};
 let touchDx = 0, touchDy = 0;
 let joy = null;
 const JOY_MAX = 60;
 
+// ---- Karakter seçme ekranı ----
+const pickEl = document.getElementById('pick');
+const gridEl = document.getElementById('grid');
+const chgBtn = document.getElementById('chg');
+let lastSkin = 0;
+try { const v = parseInt(localStorage.getItem('skin'), 10); if (v >= 0 && v < SKINS.length) lastSkin = v; } catch (e) {}
+
+SKINS.forEach((s, i) => {
+  const b = document.createElement('button');
+  const cv = document.createElement('canvas');
+  cv.width = 152; cv.height = 152;
+  drawSkin(cv.getContext("2d"), 76, 98, 46, i);
+  b.appendChild(cv);
+  b.appendChild(document.createTextNode(s.name));
+  b.onclick = () => chooseSkin(i);
+  gridEl.appendChild(b);
+});
+
+function markSelected() {
+  [...gridEl.children].forEach((b, i) => b.classList.toggle('sel', i === (mySkin !== null ? mySkin : lastSkin)));
+}
+function openPick() { pickOpen = true; markSelected(); pickEl.classList.remove('hidden'); }
+function closePick() { pickOpen = false; pickEl.classList.add('hidden'); }
+function chooseSkin(i) {
+  mySkin = i;
+  try { localStorage.setItem('skin', String(i)); } catch (e) {}
+  sendJoin();
+  closePick();
+}
+function sendJoin() {
+  if (ws && ws.readyState === 1 && mySkin !== null) ws.send(JSON.stringify({ type: 'join', skin: mySkin }));
+}
+chgBtn.onclick = openPick;
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && mySkin !== null) closePick(); });
+openPick();
+
 // ---- Bağlantı (koparsa kendiliğinden yeniden dener) ----
 function connect() {
   status = 'Sunucuya bağlanılıyor...';
   try { ws = new WebSocket(proto + location.host); }
   catch (err) { status = 'HATA: ' + err.message; setTimeout(connect, 2000); return; }
-  ws.onopen = () => { status = 'Bağlandı'; };
+  ws.onopen = () => { status = 'Bağlandı'; sendJoin(); };   // koparsa aynı karakterle otomatik katılır
   ws.onclose = () => {
     status = 'Bağlantı koptu, yeniden deneniyor...';
-    myId = null; state.players = []; state.bullets = [];
+    myId = null; state.players = []; state.bullets = []; state.powerup = null;
     setTimeout(connect, 2000);
   };
   ws.onerror = () => { status = 'Bağlantı hatası'; };
@@ -95,6 +233,7 @@ canvas.addEventListener('touchend', endTouch);
 canvas.addEventListener('touchcancel', endTouch);
 
 function sendInput() {
+  if (pickOpen) return;
   const kx = (keys['ArrowRight'] || keys['d'] ? 1 : 0) - (keys['ArrowLeft'] || keys['a'] ? 1 : 0);
   const ky = (keys['ArrowDown']  || keys['s'] ? 1 : 0) - (keys['ArrowUp']   || keys['w'] ? 1 : 0);
   const dx = kx || touchDx, dy = ky || touchDy;
@@ -102,13 +241,13 @@ function sendInput() {
 }
 
 // ---- Çizim yardımcıları ----
-function heart(x, y, s, filled) {
+function heart(x, y, s, filled, color) {
   ctx.beginPath();
   ctx.moveTo(x, y + s * 0.35);
   ctx.bezierCurveTo(x - s * 0.9, y - s * 0.35, x - s * 0.5, y - s * 0.95, x, y - s * 0.4);
   ctx.bezierCurveTo(x + s * 0.5, y - s * 0.95, x + s * 0.9, y - s * 0.35, x, y + s * 0.35);
   ctx.closePath();
-  ctx.fillStyle = filled ? '#d63a2a' : 'rgba(90,42,18,0.25)';
+  ctx.fillStyle = filled ? (color || '#d63a2a') : 'rgba(90,42,18,0.25)';
   ctx.fill();
   ctx.strokeStyle = '#5a2a12'; ctx.lineWidth = 2; ctx.stroke();
 }
@@ -134,6 +273,33 @@ function drawBullet(x, y) {
   ctx.fillStyle = '#fff6c9'; ctx.fill();
 }
 
+function drawPowerup(pu) {
+  const t = Date.now();
+  if (pu.ttl <= 4 && Math.floor(t / 150) % 2 === 0) return;       // kaybolmak üzereyken yanıp söner
+  const pulse = 1 + 0.1 * Math.sin(t / 150);
+  const col = { shield: '#4aa3ff', speed: '#7ddc3a', heart: '#ff5a6a' }[pu.type];
+  ctx.fillStyle = 'rgba(90,42,18,0.2)';
+  ctx.beginPath(); ctx.ellipse(pu.x, pu.y + 16, 14, 5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(pu.x, pu.y, 22 * pulse, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fill();
+  ctx.beginPath(); ctx.arc(pu.x, pu.y, 16 * pulse, 0, Math.PI * 2);
+  ctx.fillStyle = col; ctx.fill();
+  ctx.strokeStyle = '#5a2a12'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.save(); ctx.translate(pu.x, pu.y);
+  if (pu.type === 'shield') {
+    ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(8, -5); ctx.lineTo(7, 3); ctx.lineTo(0, 10);
+    ctx.lineTo(-7, 3); ctx.lineTo(-8, -5); ctx.closePath(); ctx.fill();
+  } else if (pu.type === 'speed') {
+    ctx.beginPath(); ctx.moveTo(3, -10); ctx.lineTo(-7, 2); ctx.lineTo(-1, 2); ctx.lineTo(-3, 10);
+    ctx.lineTo(7, -3); ctx.lineTo(1, -3); ctx.closePath(); ctx.fill();
+  } else {
+    ctx.restore(); ctx.save();
+    heart(pu.x, pu.y + 1, 10, true, '#ffffff');
+  }
+  ctx.restore();
+}
+
 function drawPlayer(p, mine) {
   if (p.hurt && Math.floor(Date.now() / 100) % 2 === 0) return; // vurulunca yanıp söner
   ctx.fillStyle = 'rgba(90,42,18,0.2)';
@@ -142,15 +308,24 @@ function drawPlayer(p, mine) {
     ctx.fillStyle = 'rgba(255,230,80,0.45)';
     ctx.beginPath(); ctx.arc(p.x, p.y, 26, 0, Math.PI * 2); ctx.fill();
   }
-  ctx.beginPath(); ctx.arc(p.x, p.y, 16, 0, Math.PI * 2);
-  ctx.fillStyle = mine ? '#ffd23f' : '#c0612b'; ctx.fill();
-  ctx.strokeStyle = '#5a2a12'; ctx.lineWidth = 3; ctx.stroke();
-  ctx.fillStyle = '#3a1a08';
-  ctx.beginPath(); ctx.arc(p.x - 5, p.y - 2, 2.2, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(p.x + 5, p.y - 2, 2.2, 0, Math.PI * 2); ctx.fill();
+  // Hız rozeti: yeşil dönen halka
+  if (p.boost > 0) {
+    ctx.save();
+    ctx.setLineDash([6, 6]); ctx.lineDashOffset = -Date.now() / 40;
+    ctx.strokeStyle = '#4fb81f'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 23, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  drawSkin(ctx, p.x, p.y, 16, p.skin);
+  // Kalkan: mavi balon (bitmeye yakın yanıp söner)
+  if (p.shield > 0 && !(p.shield <= 2 && Math.floor(Date.now() / 150) % 2 === 0)) {
+    ctx.beginPath(); ctx.arc(p.x, p.y, 27, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(120,190,255,0.14)'; ctx.fill();
+    ctx.strokeStyle = '#2f8bf0'; ctx.lineWidth = 3; ctx.stroke();
+  }
   if (mine) {
     ctx.fillStyle = '#ffd23f'; ctx.strokeStyle = '#5a2a12'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(p.x - 8, p.y - 38); ctx.lineTo(p.x + 8, p.y - 38); ctx.lineTo(p.x, p.y - 26);
+    ctx.beginPath(); ctx.moveTo(p.x - 8, p.y - 44); ctx.lineTo(p.x + 8, p.y - 44); ctx.lineTo(p.x, p.y - 32);
     ctx.closePath(); ctx.fill(); ctx.stroke();
   }
 }
@@ -171,24 +346,33 @@ function draw() {
   const me = state.players.find((p) => p.id === myId);
 
   drawBoss(state.boss);
+  if (state.powerup) drawPowerup(state.powerup);
   for (const b of state.bullets) drawBullet(b[0], b[1]);
   for (const p of state.players) {
     if (p.inRound && p.alive) drawPlayer(p, p.id === myId);
   }
 
-  // Üst bilgi: canlar ve hayatta kalanlar
-  if (me && me.inRound) for (let i = 0; i < 2; i++) heart(26 + i * 34, 28, 14, i < me.lives);
+  // Üst bilgi: canlar, rozet süreleri, hayatta kalanlar
+  if (me && me.inRound) {
+    const n = Math.max(2, me.lives);
+    for (let i = 0; i < n; i++) heart(26 + i * 34, 28, 14, i < me.lives);
+    ctx.font = 'bold 16px sans-serif';
+    let y = 62;
+    if (me.shield > 0) { ctx.fillStyle = '#1d6fd1'; ctx.fillText('Kalkan: ' + me.shield + ' sn', 14, y); y += 22; }
+    if (me.boost > 0)  { ctx.fillStyle = '#3a8f12'; ctx.fillText('Hız: ' + me.boost + ' sn', 14, y); }
+  }
   ctx.fillStyle = '#5a2a12'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'right';
   ctx.fillText('Hayatta: ' + state.alive + '/' + state.total, W - 14, 30);
   ctx.textAlign = 'left';
 
   // Ekran yazıları
   if (!myId) bigText('Bağlanılıyor...', '');
+  else if (!me) { /* karakter seçilene kadar bekleniyor */ }
   else if (state.phase === 'over') {
     const t = state.winnerId === myId ? 'Kazandınız!' : state.winnerId ? 'Kazanan: oyuncu ' + state.winnerId : 'Tur bitti';
     bigText(t, 'Yeni tur ' + state.overIn + ' sn sonra');
-  } else if (me && !me.inRound) bigText('Sıradaki tur bekleniyor', 'Bu tur bitince oyuna katılacaksınız');
-  else if (me && me.inRound && !me.alive) bigText('Patladınız', 'Tur bitene kadar izleyin');
+  } else if (!me.inRound) bigText('Sıradaki tur bekleniyor', 'Bu tur bitince oyuna katılacaksınız');
+  else if (!me.alive) bigText('Patladınız', 'Tur bitene kadar izleyin');
 
   // Joystick
   if (joy) {
