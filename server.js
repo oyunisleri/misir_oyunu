@@ -17,6 +17,8 @@ const PLAYER_R = 16;               // oyuncu yarıçapı
 const BULLET_R = 8;                // yağ tanesi yarıçapı
 const PU_R = 16;                   // rozet yarıçapı
 const START_LIVES = 2;
+const BOT_SPEED = SPEED * 0.7;
+const BOT_REACTION_TICKS = 18;
 const MAX_LIVES = 3;
 const SALT_START = 60 * TPS;
 const GUST_R = 145;
@@ -65,7 +67,7 @@ function alivePlayers() { return inRoundPlayers().filter((p) => p.alive); }
 function resetPlayerForRound(p) {
   p.inRound = true;
   p.alive = true;
-  p.lives = START_LIVES;
+  p.lives = p.bot ? 1 : START_LIVES;
   p.inv = 0; p.shield = 0; p.boost = 0;
   p.dash = 0; p.eat = 0; p.eaten = 0; p.pulse = 0; p.cd = 0;
   p.uses = ABILITY_USES;
@@ -98,17 +100,17 @@ function fire() {
   const targets = alivePlayers();
   if (pattern === 0) {
     // Her yöne yağ patlaması
-    const n = salt ? 16 : 12, off = rnd(0, Math.PI * 2);
+    const n = salt ? 22 : 8, off = rnd(0, Math.PI * 2);
     for (let i = 0; i < n; i++) addBullet(boss.x, boss.y, off + (i * Math.PI * 2) / n, salt ? 3.6 : 3);
   } else if (pattern === 1 && targets.length) {
-    // Rastgele bir oyuncuya nişan al (3'lü atış)
+    // Rastgele bir oyuncuya nişan al
     const t = targets[Math.floor(Math.random() * targets.length)];
     const a = Math.atan2(t.y - boss.y, t.x - boss.x);
-    const spread = salt ? [-0.36, -0.18, 0, 0.18, 0.36] : [-0.2, 0, 0.2];
+    const spread = salt ? [-0.48, -0.32, -0.16, 0, 0.16, 0.32, 0.48] : [0];
     for (const d of spread) addBullet(boss.x, boss.y, a + d, salt ? 5.6 : 5);
   } else {
     // Yukarıdan yağmur
-    for (let i = 0; i < (salt ? 10 : 7); i++) addBullet(rnd(0, W), 0, Math.PI / 2, rnd(3, 4.5));
+    for (let i = 0; i < (salt ? 14 : 4); i++) addBullet(rnd(0, W), 0, Math.PI / 2, rnd(3, 4.5));
   }
   pattern = (pattern + 1) % 3;
 }
@@ -180,59 +182,34 @@ function makePlayer(id, skin, name, bot = false) {
 
 function join(id, skin, name) {
   skin = Number.isInteger(skin) && skin >= 0 && skin < POWERS.length ? skin : 0;
-  name = typeof name === 'string'
-    ? Array.from(name.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ').trim()).slice(0, 24).join('').trim()
-    : players[id]?.name;
-  name ||= 'Oyuncu ' + id;
   if (players[id]) {
-    Object.assign(players[id], { skin, name });
+    players[id].skin = skin;
     return;
   }
 
+  if (typeof name !== 'string') return;
+  name = Array.from(name.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim()).slice(0, 24).join('').trim();
+  if (!name) return;
   players[id] = makePlayer(id, skin, name);
   if (phase === 'waiting') {
-    players[-1] = makePlayer(-1, 6, 'Rüzgâr Botu', true);
-    players[-2] = makePlayer(-2, 7, 'Filiz Botu', true);
+    players[-1] = makePlayer(-1, 6, 'Bot', true);
+    players[-2] = makePlayer(-2, 7, 'Bot', true);
     startRound();
   } else if (phase === 'playing' && tick < JOIN_WINDOW) {
     resetPlayerForRound(players[id]);
   }
 }
 
-const BOT_DIRECTIONS = [[0, 0], ...Array.from({ length: 8 }, (_, i) => {
-  const angle = i * Math.PI / 4;
-  return [Math.cos(angle), Math.sin(angle)];
-})];
-
 function moveBot(p) {
-  const danger = bullets.filter((b) => b.owner !== p.id && Math.hypot(p.x - b.x, p.y - b.y) < 160);
-  const target = powerup || { x: W / 2 + Math.sin(tick / 90 + p.id * 2) * 220,
-                              y: H * 0.68 + Math.cos(tick / 110 + p.id) * 90 };
-  const speed = SPEED * (p.boost > 0 ? BOOST : 1);
-  const projectileSpeed = slow > 0 ? SLOW_FACTOR : 1;
-  let best = -Infinity;
-  let safest = 0;
-  for (const [dx, dy] of BOT_DIRECTIONS) {
-    let clearance = 75;
-    for (const steps of [4, 8, 12]) {
-      const x = Math.max(PLAYER_R, Math.min(W - PLAYER_R, p.x + dx * speed * steps));
-      const y = Math.max(PLAYER_R, Math.min(H - PLAYER_R, p.y + dy * speed * steps));
-      for (const b of danger) {
-        clearance = Math.min(clearance, Math.hypot(
-          x - b.x - b.vx * steps * projectileSpeed, y - b.y - b.vy * steps * projectileSpeed));
-      }
-    }
-    const score = Math.min(clearance, 48) * 3
-      - Math.hypot(p.x + dx * speed * 12 - target.x, p.y + dy * speed * 12 - target.y) * 0.35;
-    if (score > best) {
-      best = score;
-      safest = clearance;
-      p.dx = dx;
-      p.dy = dy;
-    }
-  }
-  if ((POWERS[p.skin] === 'gust' && safest < PLAYER_R + BULLET_R && !p.inv && !p.shield)
-      || (POWERS[p.skin] === 'heal' && p.lives === 1)) useAbility(p);
+  const nearest = bullets.find((b) => b.owner !== p.id && Math.hypot(p.x - b.x, p.y - b.y) < 38);
+  const target = nearest
+    ? { x: p.x + (p.x - nearest.x), y: p.y + (p.y - nearest.y) }
+    : { x: W / 2 + Math.sin(tick / 95 + p.id * 2) * 240,
+        y: H / 2 + Math.cos(tick / 110 + p.id) * 170 };
+  const dx = target.x - p.x, dy = target.y - p.y;
+  const distance = Math.hypot(dx, dy) || 1;
+  p.dx = dx / distance;
+  p.dy = dy / distance;
 }
 
 wss.on('connection', (ws) => {
@@ -287,11 +264,11 @@ function update() {
 
     // Oyuncular
     for (const p of alivePlayers()) {
-      if (p.bot && tick % 5 === 0) moveBot(p);
+      if (p.bot && tick % BOT_REACTION_TICKS === 0) moveBot(p);
       let mult = 1;
       if (p.boost > 0) mult = BOOST;
       if (p.dash > 0) mult = DASH_MULT;
-      const sp = SPEED * mult;
+      const sp = (p.bot ? BOT_SPEED : SPEED) * mult;
       p.x = Math.max(PLAYER_R, Math.min(W - PLAYER_R, p.x + p.dx * sp));
       p.y = Math.max(PLAYER_R, Math.min(H - PLAYER_R, p.y + p.dy * sp));
       if (p.inv > 0) p.inv--;
@@ -327,8 +304,8 @@ function update() {
 
     // Tereyağı sağa sola gider, zamanla daha sık atar
     boss.x = W / 2 + Math.sin(tick / 70) * (W / 2 - 80);
-    const interval = Math.max(18, 45 - Math.floor(tick / 300) * 3);
-    if (level === 2 ? (tick - SALT_START) % 17 === 0 : tick % interval === 0) fire();
+    const interval = Math.max(34, 56 - Math.floor(tick / 300) * 4);
+    if (level === 2 ? (tick - SALT_START) % 14 === 0 : tick % interval === 0) fire();
 
     // Yağ taneleri hareket eder (yavaş çekimde daha yavaş)
     const f = slow > 0 ? SLOW_FACTOR : 1;
@@ -367,12 +344,10 @@ function update() {
     bullets = next;
 
     // Tur bitti mi?
-    const round = inRoundPlayers().length;
-    const alive = alivePlayers();
-    if ((round >= 2 && alive.length <= 1) || (round === 1 && alive.length === 0) || round === 0) {
+    if (!alivePlayers().some((p) => !p.bot)) {
       phase = 'over';
       overTimer = OVER_TICKS;
-      winnerId = round >= 2 && alive.length === 1 ? alive[0].id : null;
+      winnerId = null;
       powerup = null;
       slow = 0;
     }
