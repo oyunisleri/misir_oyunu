@@ -15,18 +15,20 @@ const BOOST = 1.6;                 // hız rozeti çarpanı
 const DASH_MULT = 2;               // "Hız Patlaması" gücünün çarpanı
 const PLAYER_R = 16;               // oyuncu yarıçapı
 const BULLET_R = 8;                // yağ tanesi yarıçapı
-const GRAVE_R = 14;
+const GRAVE_R = 18;
+const GRAVE_PICKUP_DELAY = TPS;
 const PU_R = 16;                   // rozet yarıçapı
 const START_LIVES = 2;
 const BOT_SPEED = SPEED * 0.7;
 const BOT_REACTION_TICKS = 18;
 const MAX_LIVES = 3;
-const SALT_START = 60 * TPS;
-const MIXED_START = 120 * TPS;
+const LEVEL_TICKS = 60 * TPS;
+const SALT_START = LEVEL_TICKS;
+const MIXED_START = 2 * LEVEL_TICKS;
+const ROUND_END = 3 * LEVEL_TICKS;
 const ATTACKS = [
   { ring: 8, aimed: 1, rain: 4, ringSpeed: 3, aimSpeed: 5 },
-  { ring: 9, aimed: 2, rain: 5, ringSpeed: 3, aimSpeed: 5 },
-  { ring: 20, aimed: 6, rain: 12, ringSpeed: 3.5, aimSpeed: 5.5 }
+  { ring: 9, aimed: 2, rain: 5, ringSpeed: 3, aimSpeed: 5 }
 ];
 const GUST_R = 145;
 const INVULN_TICKS = 45;           // vurulunca 1,5 sn dokunulmazlık
@@ -63,9 +65,10 @@ let boss = { x: W / 2, y: 50 };
 let phase = 'waiting';      // 'waiting' | 'playing' | 'over'
 let level = 1;
 let winnerId = null;
+let completed = false;
 let overTimer = 0;
 let tick = 0;               // turun kaçıncı tiki
-let pattern = 0;
+const patterns = [0, 0];
 
 function rnd(a, b) { return a + Math.random() * (b - a); }
 function list() { return Object.values(players); }
@@ -85,48 +88,79 @@ function resetPlayerForRound(p) {
   p.powerPulse = null;
 }
 
-function startRound() {
-  phase = 'playing';
+function resetRoundState() {
   overTimer = 0;
   level = 1;
   winnerId = null;
+  completed = false;
   tick = 0;
-  pattern = 0;
+  patterns.fill(0);
   bullets = [];
   graves = [];
   powerup = null;
   slow = 0;
   boss = { x: W / 2, y: 50 };
+}
+
+function startRound() {
+  resetRoundState();
+  if (list().filter((p) => !p.bot).length < 2) {
+    phase = 'waiting';
+    delete players[-1];
+    delete players[-2];
+    for (const p of list()) {
+      p.inRound = false;
+      p.alive = false;
+    }
+    return;
+  }
+
+  phase = 'playing';
+  players[-1] ??= makePlayer(-1, 6, 'Bot', true);
+  players[-2] ??= makePlayer(-2, 7, 'Bot', true);
   for (const p of list()) resetPlayerForRound(p);
+}
+
+function finishRoundIfNeeded() {
+  const survivors = alivePlayers().filter((p) => !p.bot);
+  if (survivors.length > 1 && tick < ROUND_END) return;
+  phase = 'over';
+  completed = survivors.length > 1 && tick >= ROUND_END;
+  winnerId = survivors.length === 1 ? survivors[0].id : null;
+  overTimer = OVER_TICKS;
+  powerup = null;
+  slow = 0;
 }
 
 function addBullet(x, y, angle, speed, owner = 0, salt = false) {
   bullets.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, owner, salt });
 }
 
-function fire() {
-  const attack = ATTACKS[level - 1];
+function fire(salt) {
+  const source = salt ? 1 : 0;
+  const attack = ATTACKS[source];
+  const pattern = patterns[source];
+  const x = level === 3 ? boss.x + (salt ? 35 : -35) : boss.x;
   const targets = alivePlayers();
-  const isSalt = (i) => level === 2 || (level === 3 && i % 2 === 1);
   if (pattern === 0) {
     const offset = rnd(0, Math.PI * 2);
     for (let i = 0; i < attack.ring; i++) {
       const angle = offset + i * Math.PI * 2 / attack.ring;
-      addBullet(boss.x, boss.y, angle, attack.ringSpeed, 0, isSalt(i));
+      addBullet(x, boss.y, angle, attack.ringSpeed, 0, salt);
     }
   } else if (pattern === 1 && targets.length) {
     const target = targets[Math.floor(Math.random() * targets.length)];
-    const angle = Math.atan2(target.y - boss.y, target.x - boss.x);
+    const angle = Math.atan2(target.y - boss.y, target.x - x);
     for (let i = 0; i < attack.aimed; i++) {
       const offset = (i - (attack.aimed - 1) / 2) * 0.18;
-      addBullet(boss.x, boss.y, angle + offset, attack.aimSpeed, 0, isSalt(i));
+      addBullet(x, boss.y, angle + offset, attack.aimSpeed, 0, salt);
     }
   } else {
     for (let i = 0; i < attack.rain; i++) {
-      addBullet(rnd(0, W), 0, Math.PI / 2, rnd(3, 4.5), 0, isSalt(i));
+      addBullet(rnd(0, W), 0, Math.PI / 2, rnd(3, 4.5), 0, salt);
     }
   }
-  pattern = (pattern + 1) % 3;
+  patterns[source] = (pattern + 1) % 3;
 }
 
 // ---- Özel güç kullanımı ----
@@ -206,8 +240,6 @@ function join(id, skin, name) {
   if (!name) return;
   players[id] = makePlayer(id, skin, name);
   if (phase === 'waiting') {
-    players[-1] = makePlayer(-1, 6, 'Bot', true);
-    players[-2] = makePlayer(-2, 7, 'Bot', true);
     startRound();
   } else if (phase === 'playing' && tick < JOIN_WINDOW) {
     resetPlayerForRound(players[id]);
@@ -246,19 +278,8 @@ wss.on('connection', (ws) => {
   ws.on('error', () => {});
   ws.on('close', () => {
     delete players[id];
-    if (list().some((p) => !p.bot)) return;
-    delete players[-1];
-    delete players[-2];
-    phase = 'waiting';
-    winnerId = null;
-    level = 1;
-    tick = 0;
-    bullets = [];
-    graves = [];
-    powerup = null;
-    slow = 0;
-    overTimer = 0;
-    boss = { x: W / 2, y: 50 };
+    if (!list().some((p) => !p.bot)) startRound();
+    else if (phase === 'playing') finishRoundIfNeeded();
   });
 });
 
@@ -274,7 +295,7 @@ function update() {
     if (tick === SALT_START || tick === MIXED_START) {
       level++;
       if (level === 2) bullets = [];
-      pattern = 0;
+      patterns.fill(0);
     }
 
     // Oyuncular
@@ -297,6 +318,7 @@ function update() {
 
     const survivors = alivePlayers();
     graves = graves.filter((grave) => {
+      if (tick < grave.availableAt) return true;
       const collector = survivors.find((p) =>
         p.lives < MAX_LIVES && Math.hypot(p.x - grave.x, p.y - grave.y) < PLAYER_R + GRAVE_R);
       if (!collector) return true;
@@ -328,10 +350,12 @@ function update() {
 
     // Tereyağı sağa sola gider, zamanla daha sık atar
     boss.x = W / 2 + Math.sin(tick / 70) * (W / 2 - 80);
-    const interval = Math.max(34, 56 - Math.floor(tick / 300) * 4);
-    if ((level === 1 && tick % interval === 0)
-        || (level === 2 && (tick - SALT_START) % 36 === 0)
-        || (level === 3 && (tick - MIXED_START) % 19 === 0)) fire();
+    const levelTick = tick - (level - 1) * LEVEL_TICKS;
+    const oilInterval = Math.max(34, 56 - Math.floor(levelTick / 300) * 4);
+    if (tick < ROUND_END) {
+      if (level !== 2 && levelTick > 0 && levelTick % oilInterval === 0) fire(false);
+      if (level !== 1 && levelTick % 36 === 0) fire(true);
+    }
 
     // Yağ taneleri hareket eder (yavaş çekimde daha yavaş)
     const f = slow > 0 ? SLOW_FACTOR : 1;
@@ -362,7 +386,7 @@ function update() {
           p.inv = INVULN_TICKS;
           if (p.lives <= 0) {
             p.alive = false;
-            graves.push({ x: p.x, y: p.y });
+            graves.push({ x: p.x, y: p.y, availableAt: tick + GRAVE_PICKUP_DELAY });
           }
           hit = true;
           break;
@@ -372,14 +396,7 @@ function update() {
     }
     bullets = next;
 
-    // Tur bitti mi?
-    if (!alivePlayers().some((p) => !p.bot)) {
-      phase = 'over';
-      overTimer = OVER_TICKS;
-      winnerId = null;
-      powerup = null;
-      slow = 0;
-    }
+    finishRoundIfNeeded();
   } else if (phase === 'over') {
     overTimer--;
     if (overTimer <= 0) startRound();
@@ -387,8 +404,8 @@ function update() {
 
   const state = JSON.stringify({
     type: 'state',
-    phase, winnerId, level,
-    nextLevelIn: level < 3 ? Math.ceil(((level === 1 ? SALT_START : MIXED_START) - tick) / TPS) : 0,
+    phase, winnerId, level, completed,
+    levelIn: Math.max(0, Math.ceil((level * LEVEL_TICKS - tick) / TPS)),
     overIn: Math.ceil(overTimer / TPS),
     alive: alivePlayers().length,
     total: inRoundPlayers().length,
