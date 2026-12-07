@@ -15,12 +15,19 @@ const BOOST = 1.6;                 // hız rozeti çarpanı
 const DASH_MULT = 2;               // "Hız Patlaması" gücünün çarpanı
 const PLAYER_R = 16;               // oyuncu yarıçapı
 const BULLET_R = 8;                // yağ tanesi yarıçapı
+const GRAVE_R = 14;
 const PU_R = 16;                   // rozet yarıçapı
 const START_LIVES = 2;
 const BOT_SPEED = SPEED * 0.7;
 const BOT_REACTION_TICKS = 18;
 const MAX_LIVES = 3;
 const SALT_START = 60 * TPS;
+const MIXED_START = 120 * TPS;
+const ATTACKS = [
+  { ring: 8, aimed: 1, rain: 4, ringSpeed: 3, aimSpeed: 5 },
+  { ring: 9, aimed: 2, rain: 5, ringSpeed: 3, aimSpeed: 5 },
+  { ring: 20, aimed: 6, rain: 12, ringSpeed: 3.5, aimSpeed: 5.5 }
+];
 const GUST_R = 145;
 const INVULN_TICKS = 45;           // vurulunca 1,5 sn dokunulmazlık
 const OVER_TICKS = 150;            // tur bitince 5 sn bekle
@@ -49,6 +56,7 @@ const SLOW_FACTOR = 0.4;           //   yavaşlama oranı
 let nextId = 1;
 const players = {};         // id -> oyuncu
 let bullets = [];           // yağ taneleri {x,y,vx,vy,owner}
+let graves = [];
 let powerup = null;         // ekrandaki rozet (aynı anda en fazla 1)
 let slow = 0;               // yavaş çekim süresi (tik)
 let boss = { x: W / 2, y: 50 };
@@ -85,32 +93,38 @@ function startRound() {
   tick = 0;
   pattern = 0;
   bullets = [];
+  graves = [];
   powerup = null;
   slow = 0;
   boss = { x: W / 2, y: 50 };
   for (const p of list()) resetPlayerForRound(p);
 }
 
-function addBullet(x, y, angle, speed, owner) {
-  bullets.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, owner: owner || 0 });
+function addBullet(x, y, angle, speed, owner = 0, salt = false) {
+  bullets.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, owner, salt });
 }
 
 function fire() {
-  const salt = level === 2;
+  const attack = ATTACKS[level - 1];
   const targets = alivePlayers();
+  const isSalt = (i) => level === 2 || (level === 3 && i % 2 === 1);
   if (pattern === 0) {
-    // Her yöne yağ patlaması
-    const n = salt ? 22 : 8, off = rnd(0, Math.PI * 2);
-    for (let i = 0; i < n; i++) addBullet(boss.x, boss.y, off + (i * Math.PI * 2) / n, salt ? 3.6 : 3);
+    const offset = rnd(0, Math.PI * 2);
+    for (let i = 0; i < attack.ring; i++) {
+      const angle = offset + i * Math.PI * 2 / attack.ring;
+      addBullet(boss.x, boss.y, angle, attack.ringSpeed, 0, isSalt(i));
+    }
   } else if (pattern === 1 && targets.length) {
-    // Rastgele bir oyuncuya nişan al
-    const t = targets[Math.floor(Math.random() * targets.length)];
-    const a = Math.atan2(t.y - boss.y, t.x - boss.x);
-    const spread = salt ? [-0.48, -0.32, -0.16, 0, 0.16, 0.32, 0.48] : [0];
-    for (const d of spread) addBullet(boss.x, boss.y, a + d, salt ? 5.6 : 5);
+    const target = targets[Math.floor(Math.random() * targets.length)];
+    const angle = Math.atan2(target.y - boss.y, target.x - boss.x);
+    for (let i = 0; i < attack.aimed; i++) {
+      const offset = (i - (attack.aimed - 1) / 2) * 0.18;
+      addBullet(boss.x, boss.y, angle + offset, attack.aimSpeed, 0, isSalt(i));
+    }
   } else {
-    // Yukarıdan yağmur
-    for (let i = 0; i < (salt ? 14 : 4); i++) addBullet(rnd(0, W), 0, Math.PI / 2, rnd(3, 4.5));
+    for (let i = 0; i < attack.rain; i++) {
+      addBullet(rnd(0, W), 0, Math.PI / 2, rnd(3, 4.5), 0, isSalt(i));
+    }
   }
   pattern = (pattern + 1) % 3;
 }
@@ -131,7 +145,7 @@ function fling(p) {
     const base = target ? Math.atan2(target.y - p.y, target.x - p.x) + rnd(-0.12, 0.12)
                         : (i * Math.PI * 2) / caught.length;   // rakip yoksa her yöne
     const r = PLAYER_R + BULLET_R + 2;
-    addBullet(p.x + Math.cos(base) * r, p.y + Math.sin(base) * r, base, FLING_SPEED, p.id);
+    addBullet(p.x + Math.cos(base) * r, p.y + Math.sin(base) * r, base, FLING_SPEED, p.id, b.salt);
   });
   return true;
 }
@@ -240,6 +254,7 @@ wss.on('connection', (ws) => {
     level = 1;
     tick = 0;
     bullets = [];
+    graves = [];
     powerup = null;
     slow = 0;
     overTimer = 0;
@@ -256,9 +271,9 @@ function applyPowerup(p, type) {
 function update() {
   if (phase === 'playing') {
     tick++;
-    if (tick === SALT_START) {
-      level = 2;
-      bullets = [];
+    if (tick === SALT_START || tick === MIXED_START) {
+      level++;
+      if (level === 2) bullets = [];
       pattern = 0;
     }
 
@@ -279,6 +294,15 @@ function update() {
       if (p.pulse > 0) p.pulse--;
       if (p.cd > 0) p.cd--;
     }
+
+    const survivors = alivePlayers();
+    graves = graves.filter((grave) => {
+      const collector = survivors.find((p) =>
+        p.lives < MAX_LIVES && Math.hypot(p.x - grave.x, p.y - grave.y) < PLAYER_R + GRAVE_R);
+      if (!collector) return true;
+      applyPowerup(collector, 'heart');
+      return false;
+    });
 
     // Rozet: 10 saniyede bir yeni rozet çıkar
     if (tick % POWERUP_EVERY === 0) {
@@ -305,7 +329,9 @@ function update() {
     // Tereyağı sağa sola gider, zamanla daha sık atar
     boss.x = W / 2 + Math.sin(tick / 70) * (W / 2 - 80);
     const interval = Math.max(34, 56 - Math.floor(tick / 300) * 4);
-    if (level === 2 ? (tick - SALT_START) % 14 === 0 : tick % interval === 0) fire();
+    if ((level === 1 && tick % interval === 0)
+        || (level === 2 && (tick - SALT_START) % 36 === 0)
+        || (level === 3 && (tick - MIXED_START) % 19 === 0)) fire();
 
     // Yağ taneleri hareket eder (yavaş çekimde daha yavaş)
     const f = slow > 0 ? SLOW_FACTOR : 1;
@@ -334,7 +360,10 @@ function update() {
         if (Math.hypot(p.x - b.x, p.y - b.y) < PLAYER_R + BULLET_R) {
           p.lives--;
           p.inv = INVULN_TICKS;
-          if (p.lives <= 0) p.alive = false;         // patladı
+          if (p.lives <= 0) {
+            p.alive = false;
+            graves.push({ x: p.x, y: p.y });
+          }
           hit = true;
           break;
         }
@@ -359,13 +388,14 @@ function update() {
   const state = JSON.stringify({
     type: 'state',
     phase, winnerId, level,
-    saltIn: Math.max(0, Math.ceil((SALT_START - tick) / TPS)),
+    nextLevelIn: level < 3 ? Math.ceil(((level === 1 ? SALT_START : MIXED_START) - tick) / TPS) : 0,
     overIn: Math.ceil(overTimer / TPS),
     alive: alivePlayers().length,
     total: inRoundPlayers().length,
     slow: Math.ceil(slow / TPS),
     boss: { x: Math.round(boss.x), y: boss.y },
-    bullets: bullets.map((b) => [Math.round(b.x), Math.round(b.y), b.owner ? 1 : 0]),
+    bullets: bullets.map((b) => [Math.round(b.x), Math.round(b.y), b.owner ? 1 : 0, b.salt ? 1 : 0]),
+    graves: graves.map((g) => ({ x: Math.round(g.x), y: Math.round(g.y) })),
     powerup: powerup && { type: powerup.type, x: Math.round(powerup.x), y: Math.round(powerup.y),
                           ttl: Math.ceil(powerup.ttl / TPS) },
     players: list().map((p) => ({
