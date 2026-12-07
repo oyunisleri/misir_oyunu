@@ -65,8 +65,8 @@
     <div id="grid"></div>
     <p class="hint">Hareket: ok tuşları / WASD ya da ekrana dokunup sürükle.<br>
       Özel güç: <b>Boşluk</b> (ya da E) tuşu / sağ alttaki düğme. Tur başına 3 hak!<br>
-      Yağdan kaç, rozetleri topla. Tur sürerse 60. saniyede Tuz Yağmuru başlar!<br>
-      Müzik ve efektler için sesini aç.</p>
+      Yağdan kaç, rozetleri topla. 60. saniyede tuz, 120. saniyede yağ ve tuz birlikte gelir.<br>
+      Mezar taşının üzerinden geçerek 1 can kazan.</p>
   </div>
 </div>
 <div id="tools">
@@ -551,7 +551,7 @@ function connect() {
   ws.onopen = () => { status = 'Bağlandı'; sendJoin(); };   // koparsa aynı karakterle otomatik katılır
   ws.onclose = () => {
     status = 'Bağlantı koptu, yeniden deneniyor...';
-    myId = null; state.players = []; state.bullets = []; state.powerup = null;
+    myId = null; state.players = []; state.bullets = []; state.graves = []; state.powerup = null;
     setTimeout(connect, 2000);
   };
   ws.onerror = () => { status = 'Bağlantı hatası'; };
@@ -731,6 +731,15 @@ function drawBullet(x, y, own, salt) {
   ctx.strokeStyle = own ? '#c0392b' : '#b8860b'; ctx.lineWidth = own ? 3 : 2; ctx.stroke();
   ctx.beginPath(); ctx.arc(x - 2.5, y - 2.5, 2.5, 0, Math.PI * 2);
   ctx.fillStyle = '#fff6c9'; ctx.fill();
+}
+
+function drawGrave({ x, y }) {
+  ctx.fillStyle = 'rgba(58, 43, 32, 0.25)';
+  ctx.beginPath(); ctx.ellipse(x, y + 15, 18, 5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#adb7bc'; ctx.strokeStyle = '#465057'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(x - 12, y - 17, 24, 30, [9, 9, 2, 2]); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.roundRect(x - 15, y + 10, 30, 6, 2); ctx.fill(); ctx.stroke();
+  heart(x, y - 2, 7, true, '#ff7883');
 }
 
 function drawPowerup(pu) {
@@ -936,10 +945,15 @@ function draw() {
 
   Snd.setSpectate(!!(me && me.inRound && !me.alive));
 
-  const salt = state.level === 2;
-  drawBoss(state.boss, salt);
+  if (state.level === 3) {
+    drawBoss({ x: state.boss.x - 35, y: state.boss.y }, false);
+    drawBoss({ x: state.boss.x + 35, y: state.boss.y }, true);
+  } else {
+    drawBoss(state.boss, state.level === 2);
+  }
+  for (const grave of state.graves || []) drawGrave(grave);
   if (state.powerup) drawPowerup(state.powerup);
-  for (const b of state.bullets) drawBullet(b[0], b[1], b[2], salt);
+  for (const b of state.bullets) drawBullet(b[0], b[1], b[2], b[3]);
   for (const p of state.players) {
     if (p.inRound && p.alive) {
       drawPlayer(p, p.id === myId);
@@ -981,7 +995,12 @@ function draw() {
   ctx.fillText('Hayatta: ' + state.alive + '/' + state.total, W - 14, 30);
   if (state.phase === 'playing' && me) {
     ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(salt ? '2. seviye · Tuz Yağmuru' : '1. seviye · Tuza ' + state.saltIn + ' sn', W - 14, 54);
+    const levelLabels = ['1. seviye · Yağ', '2. seviye · Tuz', '3. seviye · Yağ ve Tuz'];
+    ctx.fillText(levelLabels[state.level - 1], W - 14, 54);
+    if (state.nextLevelIn > 0) {
+      ctx.font = '14px sans-serif';
+      ctx.fillText('Sonraki seviyeye ' + state.nextLevelIn + ' sn', W - 14, 74);
+    }
   }
   ctx.textAlign = 'left';
 
