@@ -23,6 +23,7 @@
   }
   #pick h1 { margin:0 0 12px; font-size:26px; color:#8b2f1f; }
   .name-field { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px; margin:0 0 12px; font-weight:bold; }
+  .name-field[hidden] { display:none; }
   .name-field input { min-width:0; width:180px; border:2px solid #8b2f1f; border-radius:8px;
     padding:7px 9px; color:#5a2a12; background:#fff1c9; font:inherit; font-size:16px; }
   #grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
@@ -59,7 +60,7 @@
   <div class="box">
     <h1>Karakterini seç</h1>
     <label class="name-field" for="player-name">Karakter adı
-      <input id="player-name" maxlength="24" autocomplete="nickname" placeholder="İsteğe bağlı">
+      <input id="player-name" maxlength="24" autocomplete="nickname" required placeholder="Adını yaz">
     </label>
     <div id="grid"></div>
     <p class="hint">Hareket: ok tuşları / WASD ya da ekrana dokunup sürükle.<br>
@@ -471,9 +472,11 @@ const chgBtn = document.getElementById('chg');
 const sndBtn = document.getElementById('snd');
 const powerBtn = document.getElementById('power');
 const nameInput = document.getElementById('player-name');
+const nameField = nameInput.closest('label');
 let playerName = '';
-try { playerName = localStorage.getItem('playerName') || ''; } catch (e) {}
-nameInput.value = playerName;
+try { playerName = localStorage.getItem('confirmedPlayerName') || ''; } catch (e) {}
+nameField.hidden = Boolean(playerName);
+nameInput.addEventListener('input', () => nameInput.setCustomValidity(''));
 nameInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.isComposing) chooseSkin(mySkin ?? lastSkin);
 });
@@ -510,11 +513,21 @@ function openPick() {
 }
 function closePick() { pickOpen = false; pickEl.classList.add('hidden'); }
 function chooseSkin(i) {
+  if (!playerName) {
+    const name = nameInput.value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
+    if (!name) {
+      nameInput.setCustomValidity('Oyuna başlamadan önce adını yaz.');
+      nameInput.focus();
+      nameInput.reportValidity();
+      return;
+    }
+    playerName = name;
+    nameField.hidden = true;
+  }
   mySkin = i;
-  playerName = nameInput.value.trim();
   try {
     localStorage.setItem('skin', String(i));
-    localStorage.setItem('playerName', playerName);
+    localStorage.setItem('confirmedPlayerName', playerName);
   } catch (e) {}
   Snd.init(); Snd.startMusic(); Snd.click();
   sendJoin();
@@ -761,7 +774,7 @@ function animFor(p) {
 }
 
 function drawPlayerName(p, x, y) {
-  const label = p.bot ? p.name + ' · BOT' : p.name;
+  const label = p.name;
   ctx.font = 'bold 14px sans-serif';
   const width = Math.min(ctx.measureText(label).width, 190);
   x = Math.max(width / 2 + 6, Math.min(W - width / 2 - 6, x));
