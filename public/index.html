@@ -65,8 +65,8 @@
     <div id="grid"></div>
     <p class="hint">Hareket: ok tuşları / WASD ya da ekrana dokunup sürükle.<br>
       Özel güç: <b>Boşluk</b> (ya da E) tuşu / sağ alttaki düğme. Tur başına 3 hak!<br>
-      Yağdan kaç, rozetleri topla. 60. saniyede tuz, 120. saniyede yağ ve tuz birlikte gelir.<br>
-      Mezar taşının üzerinden geçerek 1 can kazan.</p>
+      Yağdan kaç, rozetleri topla. Her bölüm 60 saniye. Son bölümde yağ ve tuz birlikte gelir.<br>
+      Mezar taşının üzerinden geçerek 1 can kazan. Tur için en az iki oyuncu gerekir.</p>
   </div>
 </div>
 <div id="tools">
@@ -599,9 +599,9 @@ function onState(msg) {
   // Tur başladı / bitti
   const meNow = msg.players.find((q) => q.id === myId);
   if (wasPlaying && msg.phase === 'over' && meNow && meNow.inRound) {
-    Snd.jingle(msg.winnerId === myId ? 'win' : 'over');
+    Snd.jingle((msg.completed && meNow.alive) || msg.winnerId === myId ? 'win' : 'over');
   }
-  if (old.phase === 'over' && msg.phase === 'playing') {
+  if (!wasPlaying && msg.phase === 'playing') {
     pops.length = 0;
     if (meNow && meNow.inRound) Snd.jingle('start');
   }
@@ -734,12 +734,15 @@ function drawBullet(x, y, own, salt) {
 }
 
 function drawGrave({ x, y }) {
-  ctx.fillStyle = 'rgba(58, 43, 32, 0.25)';
-  ctx.beginPath(); ctx.ellipse(x, y + 15, 18, 5, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#adb7bc'; ctx.strokeStyle = '#465057'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.roundRect(x - 12, y - 17, 24, 30, [9, 9, 2, 2]); ctx.fill(); ctx.stroke();
-  ctx.beginPath(); ctx.roundRect(x - 15, y + 10, 30, 6, 2); ctx.fill(); ctx.stroke();
-  heart(x, y - 2, 7, true, '#ff7883');
+  ctx.fillStyle = 'rgba(47, 34, 24, 0.31)';
+  ctx.beginPath(); ctx.ellipse(x, y, 25, 20, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#586574'; ctx.strokeStyle = '#26303b'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(x - 16, y - 22, 32, 38, [12, 12, 3, 3]); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.roundRect(x - 20, y + 12, 40, 8, 3); ctx.fill(); ctx.stroke();
+  heart(x, y - 9, 8, true, '#ff8c9a');
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('+1', x, y + 9);
+  ctx.textAlign = 'left';
 }
 
 function drawPowerup(pu) {
@@ -951,9 +954,9 @@ function draw() {
   } else {
     drawBoss(state.boss, state.level === 2);
   }
-  for (const grave of state.graves || []) drawGrave(grave);
   if (state.powerup) drawPowerup(state.powerup);
   for (const b of state.bullets) drawBullet(b[0], b[1], b[2], b[3]);
+  for (const grave of state.graves || []) drawGrave(grave);
   for (const p of state.players) {
     if (p.inRound && p.alive) {
       drawPlayer(p, p.id === myId);
@@ -997,10 +1000,10 @@ function draw() {
     ctx.font = 'bold 16px sans-serif';
     const levelLabels = ['1. seviye · Yağ', '2. seviye · Tuz', '3. seviye · Yağ ve Tuz'];
     ctx.fillText(levelLabels[state.level - 1], W - 14, 54);
-    if (state.nextLevelIn > 0) {
-      ctx.font = '14px sans-serif';
-      ctx.fillText('Sonraki seviyeye ' + state.nextLevelIn + ' sn', W - 14, 74);
-    }
+    const minutes = Math.floor(state.levelIn / 60);
+    const seconds = String(state.levelIn % 60).padStart(2, '0');
+    ctx.font = 'bold 21px sans-serif';
+    ctx.fillText(minutes + ':' + seconds, W - 14, 80);
   }
   ctx.textAlign = 'left';
 
@@ -1008,10 +1011,16 @@ function draw() {
   const deadFresh = meDeadAt && Date.now() - meDeadAt < 1000;   // patlama animasyonu bitsin
   if (!myId) bigText('Bağlanılıyor...', '');
   else if (!me) { /* karakter seçilene kadar bekleniyor */ }
-  else if (state.phase === 'over') {
+  else if (state.phase === 'waiting') {
+    bigText('Oyuncu bekleniyor', 'Tur iki oyuncu hazır olduğunda başlayacak');
+  } else if (state.phase === 'over') {
     const winner = state.players.find((p) => p.id === state.winnerId);
-    const t = state.winnerId === myId ? 'Kazandınız!' : winner ? 'Kazanan: ' + winner.name : 'Tur bitti';
-    if (!deadFresh) bigText(t, 'Yeni tur ' + state.overIn + ' sn sonra');
+    const t = state.completed ? 'Üç bölüm tamamlandı!'
+      : state.winnerId === myId ? 'Kazandınız!' : winner ? 'Kazanan: ' + winner.name : 'Tur bitti';
+    const next = state.players.filter((p) => !p.bot).length >= 2
+      ? 'Yeni tur ' + state.overIn + ' sn sonra'
+      : 'Yeni tur için bir oyuncu daha gerekiyor';
+    if (!deadFresh) bigText(t, next);
   } else if (!me.inRound) bigText('Sıradaki tur bekleniyor', 'Bu tur bitince oyuna katılacaksınız');
   else if (!me.alive && !deadFresh) bigText('Patladınız', 'Tur bitene kadar izleyin');
 
